@@ -1,3 +1,5 @@
+// Package sharded provides a concurrent map that spreads its keys over 256
+// shards, each with its own mutex, to cut lock contention.
 package sharded
 
 import "sync"
@@ -62,7 +64,7 @@ func fnv1a(s string) uint64 {
 	)
 
 	h := offset
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		h ^= uint64(s[i])
 		h *= prime
 	}
