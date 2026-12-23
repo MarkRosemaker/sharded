@@ -91,6 +91,24 @@ func TestMap_Range(t *testing.T) {
 	}
 }
 
+// A panic in the loop, recovered as an HTTP server does, leaves no shard locked.
+func TestMap_RangePanic(t *testing.T) {
+	m := NewStringMap[int]()
+	m.Set("a", 1)
+
+	func() {
+		defer func() { _ = recover() }()
+
+		for range m.Range {
+			panic("in the loop")
+		}
+	}()
+
+	if !m.shardFor("a").mu.TryLock() {
+		t.Error("the shard is still locked")
+	}
+}
+
 func TestMap_Concurrency(t *testing.T) {
 	m := NewStringMap[int]()
 
@@ -119,9 +137,9 @@ func TestMap_Concurrency(t *testing.T) {
 
 	wg.Wait()
 
-	// final len rough check (deletes make exact hard)
-	if got := m.Len(); got > goroutines*ops || got < 0 {
-		t.Errorf("final Len = %d out of range", got)
+	// every goroutine has keys of its own and deletes each seventh, from the first on
+	if got, want := m.Len(), goroutines*(ops-(ops+6)/7); got != want {
+		t.Errorf("final Len = %d, want %d", got, want)
 	}
 }
 
@@ -157,7 +175,7 @@ func TestMap_Stress(t *testing.T) {
 
 	wg.Wait()
 
-	if m.Len() == 0 {
-		t.Error("stress test ended with empty map")
+	if got, want := m.Len(), workers*keys*9/10; got != want {
+		t.Errorf("final Len = %d, want %d", got, want)
 	}
 }

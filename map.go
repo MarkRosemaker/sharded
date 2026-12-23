@@ -1,5 +1,8 @@
 // Package sharded provides a concurrent map that spreads its keys over 256
 // shards, each with its own mutex, to cut lock contention.
+//
+// Each call is safe on its own. A Get followed by a Set is two calls, between
+// which another goroutine may change the key.
 package sharded
 
 import "sync"
@@ -11,11 +14,12 @@ const (
 	numShards = 1 << 8
 	// cacheLineSize is used for padding. 64 bytes is a common CPU cache line size;
 	// the exact value is not critical.
-	cacheLineSize = 2 << 5
+	cacheLineSize = 64
 )
 
-// HashFunc returns a 64-bit hash of a key. It should have good distribution
-// and be fast. FNV-1a is used by default for strings.
+// HashFunc returns a 64-bit hash of a key, always the same for the same key.
+// It should be fast and spread the keys well over its low 8 bits, which alone
+// pick the shard. NewStringMap uses FNV-1a.
 type HashFunc[K comparable] func(K) uint64
 
 // Map is a sharded concurrent map. It partitions the key space across
@@ -25,6 +29,8 @@ type HashFunc[K comparable] func(K) uint64
 // core count and provides high throughput under uniform access patterns.
 // Skewed (Zipfian) workloads can cause imbalance as hot keys collide on
 // fewer shards.
+//
+// Create one with NewMap or NewStringMap: the zero Map panics when used.
 type Map[K comparable, V any] struct {
 	shards [numShards]*shard[K, V]
 	hash   HashFunc[K]
@@ -104,7 +110,8 @@ func (m *Map[K, _]) Delete(key K) {
 }
 
 // Len returns the total number of items in the map.
-// It acquires all locks, so it is relatively expensive.
+// It takes every shard's lock, one after the other, so it is relatively
+// expensive, and counts no single moment while others write.
 func (m *Map[_, _]) Len() int {
 	n := 0
 	for _, sh := range m.shards {
@@ -116,22 +123,34 @@ func (m *Map[_, _]) Len() int {
 	return n
 }
 
-// Range calls f for each key-value pair. Stops if yield returns false.
-// It holds one shard lock at a time.
+// Range calls yield for each key-value pair, in no particular order, until it
+// returns false. Use it as an iterator: for k, v := range m.Range.
+//
+// It holds the lock of the shard it is in while yield runs, so yield must not
+// use the map: that can deadlock. Collect the keys first to change them.
 func (m *Map[K, V]) Range(yield func(K, V) bool) {
 	for _, sh := range m.shards {
-		sh.mu.Lock()
-		for k, v := range sh.m {
-			if !yield(k, v) {
-				sh.mu.Unlock()
-				return
-			}
+		if !sh.each(yield) {
+			return
 		}
-		sh.mu.Unlock()
 	}
 }
 
-// Clear removes all entries from the map.
+// each calls yield for each pair of the shard and reports whether to go on.
+func (sh *shard[K, V]) each(yield func(K, V) bool) bool {
+	sh.mu.Lock()
+	defer sh.mu.Unlock() // yield may panic
+
+	for k, v := range sh.m {
+		if !yield(k, v) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// Clear removes all entries from the map, one shard after the other.
 func (m *Map[K, V]) Clear() {
 	for _, sh := range m.shards {
 		sh.mu.Lock()
