@@ -31,7 +31,7 @@ endif
 PATH_SEP := $(if $(findstring ;,$(PATH)),;,:)
 export PATH := $(TOOL_BIN)$(PATH_SEP)$(PATH)
 
-.PHONY: all ci ready lint vet vuln test test-race cover format fix tidy deps generate verify doc tools clean
+.PHONY: all ci ready lint vet vuln test test-race bench cover format fix tidy deps generate verify doc tools clean
 
 # ci, plus the checks that need the network.
 all: ci vuln
@@ -57,6 +57,9 @@ test:
 
 test-race:
 	go test -race ./...
+
+bench:
+	go test -run="^$$" -bench=. -benchmem ./...
 
 cover:
 	go test -coverpkg=./... -coverprofile=cover.out ./...

@@ -3,24 +3,25 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/MarkRosemaker/sharded.svg)](https://pkg.go.dev/github.com/MarkRosemaker/sharded) ![Code Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen) [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-High-performance concurrent map for Go using lock striping (256 shards). Up to 8× faster than a single `sync.Mutex` under contention.
+A concurrent map for Go, for programs in which many goroutines read and write the same map, such as an in-memory cache. It spreads its keys over 256 shards, each with its own lock, so goroutines seldom wait for each other: on four cores it is 4 to 5 times faster than a map behind one `sync.Mutex`.
 
 Based on the design from [Shard your locks: benchmarking 6 Go cache designs](https://strebkov.dev/posts/shard-your-locks/).
 
 ## Features
 
-- Simple, familiar API (`Get`/`Set`/`Delete`/`Len`)
-- Excellent scaling with core count
-- Minimal overhead and allocations
+- Simple, familiar API: `Get`, `Set`, `Delete`, `Len`, `Clear`, and `Range` to loop over the pairs
+- Any comparable key: strings out of the box, others with a hash function of yours
+- Scales with the number of cores
+- Reads and overwrites allocate nothing
 - Cache-line padded shards to reduce false sharing
 - Fast key-to-shard routing via FNV-1a hash and bitmask
+- No dependencies
 
 ## Usage
 
 ```bash
 go get github.com/MarkRosemaker/sharded
 ```
-
 
 ```go
 package main
@@ -39,25 +40,53 @@ func main() {
 	v, ok := m.Get("key")
 	fmt.Println(v, ok) // 3 true
 
+	for k, v := range m.Range {
+		fmt.Println(k, v) // key 3
+	}
+
 	m.Delete("key")
 	fmt.Println(m.Len()) // 0
 }
 ```
 
+Keys other than strings need a hash function, such as the standard library's:
+
+```go
+seed := maphash.MakeSeed() // hash/maphash
+names := sharded.NewMap[int, string](func(id int) uint64 {
+	return maphash.Comparable(seed, id)
+})
+```
+
+Two things to know:
+
+- **Do not use the map inside a loop over `Range`.** The loop holds a shard's lock, so that can deadlock. Collect the keys first, then change them.
+- **Each call is safe on its own, two in a row are not one step.** Between a `Get` and a `Set`, another goroutine may change the key.
+
 ## Benchmarks
 
-See the original article for detailed results across read-only, read-heavy, balanced, and write-heavy workloads. The sharded implementation consistently ranks at or near the top.
+`go test -bench .` compares it with the usual alternatives. Nanoseconds per operation, with 65,536 string keys on four cores of an Intel Xeon at 2.1 GHz and Go 1.27:
+
+| Writes | sharded | `sync.Mutex` | `sync.RWMutex` | `sync.Map` |
+| --- | --- | --- | --- | --- |
+| none | 28 | 133 | 106 | 33 |
+| 10% | 38 | 168 | 106 | 44 |
+| 50% | 46 | 237 | 156 | 90 |
+| all | 53 | 244 | 296 | 107 |
+
+The article compares six designs.
 
 ## Why This Design?
 
 - A single mutex becomes a major bottleneck under concurrency.
-- `sync.RWMutex` often performs worse than expected, especially with writes.
-- `sync.Map` has higher overhead and shines only in specific scenarios.
-- Sharded maps with per-shard locks provide the best balance for general use.
+- `sync.RWMutex` helps less than expected, as its readers still share a counter, and loses when every call writes.
+- `sync.Map` reads about as fast, but takes twice as long to write, allocates at each write, and is not typed.
+- Sharded maps with per-shard locks provide the best balance for general use. A map that one goroutine uses at a time needs none of this.
 
 ## Additional Information
 
 - [**Go Reference**](https://pkg.go.dev/github.com/MarkRosemaker/sharded): API documentation.
+- [**Roadmap**](docs/roadmap.md): what is planned and not yet done.
 
 ## Contributing
 
