@@ -1,7 +1,7 @@
 {
 	"description": "A concurrent map for Go that many goroutines can read and write at once: it spreads its keys over 256 shards, each with its own lock, so they seldom wait for each other.",
 	"coverage": 100,
-	"devtoolVersion": "v0.0.0-20261224124355-a14b11c03d02",
+	"devtoolVersion": "v0.0.0-20261224221952-8eef931b102f",
 	"reviewed": "2026-12-23T19:08:00Z",
 	"kind": "library",
 	"tools": {
